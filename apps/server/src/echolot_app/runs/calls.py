@@ -3,7 +3,7 @@
 the runner with a fixed script that makes the request, and the runner fetches the request and
 sends the reply back through the endpoints under /runner/calls (7.3). The service's key stays on
 the runner; the user's own keys reach it once, as for a run. A call leaves no script version, run
-or result file in the workspace."""
+or result file in the workspace, and records no provenance."""
 
 from __future__ import annotations
 
@@ -67,6 +67,7 @@ def call_params(settings: Settings, call: ServiceCall, token: str) -> dict[str, 
         "token": token,
         "limit": 1,
         "concurrency": 1,
+        "provenance": False,
     }
 
 

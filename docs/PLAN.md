@@ -236,6 +236,19 @@ def process(record: dict[str, Any], ctx) -> dict[str, Any]:
   body_excerpt)`.
 - `ctx.log(message)` writes to the run log. `ctx.params` holds the run's `script_params` (a dict,
   empty by default) for values the user may want to change between runs, such as thresholds.
+- `ctx.provenance` (2026-12-04): inside `process`, the script declares the record's
+  `subject(id, source=None)`, `activity(kind)`, `method(name, confidence=None,
+  candidate_rank=None, **parameters)` and optionally `used(source, snapshot=, harvested_at=None)`,
+  `statements([property IRIs])` and `validated(state, by=None, at=None)`. Several actions on one
+  record go in `with ctx.provenance.step(kind):` blocks, one envelope each, timed over the
+  block. With a NeoWiki set on the runner host (`ECHOLOT_NEOWIKI_URL`, `_USER`, `_PASSWORD`)
+  the runner builds an envelope per ok record, or per block, and appends it to the record's
+  page; a record whose envelopes cannot be built fails with `ProvenanceBuildError`, a failed
+  write is logged and the record stays ok. Without one the calls are accepted and ignored. An
+  id that is not an absolute IRI becomes `https://demo.echolot.eu/wp4/<source>/<id>`.
+- `ctx.input_file` (2026-12-04): `name`, `sha256` and `format` of the file the records come
+  from, or None. The runner itself adds that file, pinned to `file-sha256:<hash>`, as a source
+  of each record's first envelope.
 - Scripts must not open network connections themselves. The agent's prompt says so; in the
   runner's sandbox (M6.4, the Docker set-ups) a script has no network at all; elsewhere it is not
   enforced (section 15). `print()` goes to the run log, like `ctx.log` (2026-11-24).
@@ -254,6 +267,7 @@ def process(record: dict[str, Any], ctx) -> dict[str, Any]:
   "script_sha256": "…",
   "script_params": {},
   "services": ["echolot"],
+  "input_file": {"name": "people.csv", "sha256": "…", "format": "csv"},
   "input_url": "http://app:8000/runner/runs/{run_id}/input",
   "progress_url": "http://app:8000/runner/runs/{run_id}/progress",
   "result_url": "http://app:8000/runner/runs/{run_id}/result",
@@ -265,6 +279,10 @@ def process(record: dict[str, Any], ctx) -> dict[str, Any]:
 ```
 
 - `limit` null means all records. `concurrency` is capped by each service's own limit.
+- `input_file` (2026-12-04): the run's input as the app knows it, for `ctx.input_file` and the
+  provenance (7.1). Optional.
+- `provenance` (2026-12-04): `false` for the agent's single requests (7.3), which act on no
+  record and record nothing. Left out otherwise.
 - `keys_url` (2026-11-27): where the harness fetches the run owner's service keys, once (7.3).
   Prefect stores and shows these parameters, so no key is ever among them. A runner without it
   sends no user keys.

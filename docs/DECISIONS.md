@@ -1124,3 +1124,42 @@ before it, and an edited pull request description keeps its earlier text in its 
 - Whatever was copied while the earlier history was public stays where it was copied; the fresh
   start keeps the history clean from here on.
 
+## 2026-12-04 Runs write provenance to NeoWiki (PLAN 7.1 and 7.2 extended)
+
+How each record's results were reached should be kept with a history, and NeoWiki is where.
+
+- **Off unless asked for:** with `ECHOLOT_NEOWIKI_URL`, `_USER` and `_PASSWORD` in the runner's
+  environment, the runner builds a provenance envelope per ok record with `echolot_prov` and
+  appends it to the record's page with `echolot_neowiki_client`: one JSON page per record
+  (`Provenance/<path after the base IRI>`), one revision per envelope. Half of them set fails the
+  run. Scripts without the calls behave as before while it is off.
+- **The script declares, the harness builds and writes.** Only the script knows the record's id,
+  the method and the sources, so it says so through `ctx.provenance`. In the worker this is only
+  collected (`declarations.py`, standard library) and sent with the record's result; the harness
+  builds the envelopes. The sandbox keeps no network and no secrets (M6.4), and a script never
+  sees the wiki or its password. What it declares is untrusted like all it sends: declarations
+  that cannot be read fail the record, a record has at most 20 steps, its times are kept within
+  when the harness sent the record and got the result, and the activity ids, the agent and the
+  input file are the harness's own.
+- **Subject:** an id that is an absolute IRI is used as given; any other becomes
+  `https://demo.echolot.eu/wp4/<source>/<id>`, with `source` the collection. The workspace is not
+  in it, so one record keeps one history across runs. Row numbers are never used: they do not
+  identify a record across files or re-exports.
+- **One envelope per step** (`ctx.provenance.step`): import, reconciliation and enrichment of one
+  record have their own source, method and time. All or none per record, so retrying a failed
+  record writes nothing twice.
+- **A record that cannot be recorded fails** (`ProvenanceBuildError`), so a gap does not go
+  unnoticed. A failed wiki write is logged and counted at the end of the run, and the record
+  stays ok: a wiki outage must not fail a run. Writes happen on threads of the harness's own and
+  are finished before the results are uploaded.
+- **The runner records the input file.** A script that typed the file name in wrote the wrong
+  one into the envelopes of a run over another file, and a wrong but well-formed value passes
+  validation. The runner parameters now carry `input_file`.
+- **The agent's single requests record nothing:** `call_params` sets `"provenance": false`; their
+  script is the platform's own and acts on no record.
+- **Validation** is `pending` unless the script says otherwise: services only propose.
+- **Dependencies:** `echolot-prov` and `echolot-neowiki-client` from
+  github.com/Sunmar17/ECHOLOT-Provenance-Demo, fetched with git and pinned to a commit. The
+  Python images install git for that.
+- **Not covered:** the pages are plain JSON, not NeoWiki Subjects, and the wiki does not check
+  them; the method and the declared sources are the script's word.

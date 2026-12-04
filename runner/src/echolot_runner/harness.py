@@ -11,11 +11,16 @@ process. A record that raises gets
 ``setup`` fails, the worker dies, input or result transfer fails) fail the run. Results are
 written in ``_row`` order with a bounded window of records in flight, progress is posted at most
 every two seconds, and the results JSONL is uploaded at the end.
+
+With a NeoWiki configured (``ECHOLOT_NEOWIKI_*``), this process also builds each ok record's
+provenance envelopes from what the worker says the script declared (provenance.py) and writes
+them; the wiki's credentials stay here.
 """
 
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import logging
 import os
@@ -31,13 +36,22 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Literal
 
 import httpx
+from echolot_neowiki_client.client import NeoWikiClient, NeoWikiError
 
 from echolot_runner.params import RunnerParams
 from echolot_runner.protocol import MAX_WORKER_MESSAGE_BYTES, Channel, ProtocolError
+from echolot_runner.provenance import (
+    BASE_IRI,
+    EnvelopeBuilder,
+    ProvenanceBuildError,
+    ProvenanceWriter,
+    Window,
+)
 from echolot_runner.services import (
     ServiceClient,
     ServiceConfig,
@@ -94,10 +108,12 @@ def run(
     http: httpx.Client | None = None,
     services: dict[str, ServiceConfig] | None = None,
     sandbox: str | None = None,
+    provenance_writer: ProvenanceWriter | Literal["environment"] | None = "environment",
 ) -> dict[str, Any]:
     """Run once; return ``{"total", "ok", "error", "duration_s"}`` or raise RunFailed.
     ``sandbox``: the sandbox's socket (default ``RUNNER_SANDBOX_SOCKET``); without one, the
-    worker is a child process."""
+    worker is a child process. ``provenance_writer``: ``"environment"`` builds a NeoWiki client
+    from ``ECHOLOT_NEOWIKI_*`` (off when they are not set), ``None`` switches provenance off."""
     if isinstance(params, dict):
         params = RunnerParams.from_dict(params)
     started = time.monotonic()
@@ -110,19 +126,24 @@ def run(
     reporter = _Reporter(client, params)
     try:
         clients = _service_clients(params, client, services, _user_keys(client, params))
+        provenance = _provenance(params, provenance_writer)
         with tempfile.TemporaryDirectory(prefix=f"run-{params.run_id}-") as tmp:
             workdir = Path(tmp)
             input_path = _download(client, params, workdir / "input.jsonl")
             result_path = workdir / "result.jsonl"
-            with _worker(socket_path) as (channel, exit_code):
-                session = _Session(channel, clients, params, exit_code)
-                try:
-                    session.start()
-                    counts.total = _count_lines(input_path, params.limit)
-                    with input_path.open("rb") as source, result_path.open("wb") as sink:
-                        session.process_all(source, sink, counts, reporter)
-                finally:
-                    session.close()
+            try:
+                with _worker(socket_path) as (channel, exit_code):
+                    session = _Session(channel, clients, params, exit_code, provenance)
+                    try:
+                        session.start()
+                        counts.total = _count_lines(input_path, params.limit)
+                        with input_path.open("rb") as source, result_path.open("wb") as sink:
+                            session.process_all(source, sink, counts, reporter)
+                    finally:
+                        session.close()
+            finally:
+                if provenance is not None:
+                    provenance.finish()  # written before the app hears that the run is done
             reporter.post(counts, force=True)
             _upload(client, params, result_path)
     finally:
@@ -182,6 +203,25 @@ def _service_clients(
         return clients
     except ServicesConfigError as exc:
         raise RunFailed(str(exc)) from exc
+
+
+def _provenance(
+    params: RunnerParams, choice: ProvenanceWriter | Literal["environment"] | None
+) -> _Provenance | None:
+    if not params.provenance:
+        return None
+    writer: ProvenanceWriter | None
+    if isinstance(choice, str):
+        try:
+            writer = NeoWikiClient.from_environment(default_base_iri=BASE_IRI)
+        except NeoWikiError as exc:
+            raise RunFailed(f"NeoWiki is not fully configured on this runner host: {exc}") from exc
+    else:
+        writer = choice
+    if writer is None:
+        return None
+    log.info("run %s: provenance goes to NeoWiki", params.run_id)
+    return _Provenance(params, writer)
 
 
 def _auth(params: RunnerParams) -> dict[str, str]:
@@ -339,6 +379,75 @@ class _Budget:
             self._changed.notify_all()
 
 
+class _Provenance:
+    """A run's provenance: the envelopes of each ok record, built from what the worker sent and
+    written to NeoWiki on threads of their own, one record's in order. What waits to be written
+    is bounded in bytes, like the rest of what a worker sends, and to a window of records, so a
+    slow wiki slows the run down instead of leaving it all for the end."""
+
+    def __init__(self, params: RunnerParams, writer: ProvenanceWriter) -> None:
+        self._run_id = params.run_id
+        self._builder = EnvelopeBuilder(params)
+        self._writer = writer
+        self._waiting = _Budget(HANDOFF_BYTES)
+        # each record counts for at least this much of the budget: at most a window of them wait
+        self._least = HANDOFF_BYTES // (params.concurrency * WINDOW_PER_WORKER)
+        self._pool = ThreadPoolExecutor(
+            max_workers=params.concurrency, thread_name_prefix="provenance"
+        )
+        self._lock = threading.Lock()
+        self._written = 0
+        self._failed = 0
+
+    def record(
+        self, line: dict[str, Any], declarations: Any, size: int, window: Window
+    ) -> dict[str, Any]:
+        """The result line to keep: an ok record whose envelopes cannot be built becomes an
+        error, and none of them is written."""
+        if line["_status"] != "ok":
+            return line
+        row = line["_row"]
+        try:
+            envelopes = self._builder.build(declarations, row=row, window=window)
+        except ProvenanceBuildError as exc:
+            message = f"{type(exc).__name__}: {exc}"[:MAX_ERROR_CHARS]
+            return {"_row": row, "_status": "error", "_error": message, "_ms": line.get("_ms")}
+        cost = max(size, self._least)
+        self._waiting.take(cost)
+        self._pool.submit(self._write, envelopes, row, cost)
+        return line
+
+    def _write(self, envelopes: list[dict[str, Any]], row: int, cost: int) -> None:
+        try:
+            for envelope in envelopes:  # in turn: the page history keeps the steps' order
+                try:
+                    self._writer.append(envelope)
+                except Exception as exc:  # a wiki outage or odd reply fails no record and no run
+                    log.warning(
+                        "row %s: provenance not written to NeoWiki: %s: %s",
+                        row,
+                        type(exc).__name__,
+                        exc,
+                    )
+                    with self._lock:
+                        self._failed += 1
+                else:
+                    with self._lock:
+                        self._written += 1
+        finally:
+            self._waiting.give(cost)
+
+    def finish(self) -> None:
+        """Wait for what is still being written, and say how it went."""
+        self._pool.shutdown(wait=True)
+        log.info(
+            "run %s provenance: %d written to NeoWiki, %d not written",
+            self._run_id,
+            self._written,
+            self._failed,
+        )
+
+
 class _Session:
     """The harness's side of one worker. A reader thread makes the service calls the worker
     asks for and passes everything else to the main thread, which sends the records and writes
@@ -351,11 +460,13 @@ class _Session:
         clients: dict[str, ServiceClient],
         params: RunnerParams,
         exit_code: ExitCode,
+        provenance: _Provenance | None = None,
     ) -> None:
         self._channel = channel
         self._clients = clients
         self._params = params
         self._exit_code = exit_code
+        self._provenance = provenance
         # (bytes, message) for the main thread; None when the worker closed the connection
         self._inbox: queue.Queue[tuple[int, dict[str, Any]] | None] = queue.Queue()
         self._budget = _Budget(HANDOFF_BYTES)
@@ -377,6 +488,10 @@ class _Session:
                 "params": self._params.script_params,
                 "services": sorted(self._clients),
                 "concurrency": self._params.concurrency,
+                "input_file": (
+                    dataclasses.asdict(self._params.input_file) if self._params.input_file else None
+                ),
+                "provenance": self._provenance is not None,
             }
         )
         message = self._next()
@@ -393,6 +508,7 @@ class _Session:
         waiting: set[int] = set()  # rows sent whose result has not come
         received: dict[int, dict[str, Any]] = {}
         sizes: dict[int, int] = {}  # of the results in received, as the worker sent them
+        sent: dict[int, datetime] = {}  # when each row in waiting was sent
         held = 0
         records = _records(source, self._params.limit)
         more = True
@@ -408,6 +524,7 @@ class _Session:
                     raise RunFailed(f"the input has row {row} twice")
                 order.append(row)
                 waiting.add(row)
+                sent[row] = datetime.now(UTC)
                 self._send({"t": "record", "row": row, "record": record})
             if not order:
                 break
@@ -419,6 +536,11 @@ class _Session:
             if not isinstance(row, int) or row not in waiting:
                 raise RunFailed(OUT_OF_TURN)
             waiting.discard(row)
+            ran = (sent.pop(row), datetime.now(UTC))
+            if self._provenance is not None:
+                line = self._provenance.record(
+                    line, message.get("provenance"), self._last_size, ran
+                )
             received[row] = line
             sizes[row] = self._last_size
             held += self._last_size

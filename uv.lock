@@ -659,10 +659,29 @@ requires-dist = [
 ]
 
 [[package]]
+name = "echolot-neowiki-client"
+version = "0.1.0"
+source = { git = "https://github.com/Sunmar17/ECHOLOT-Provenance-Demo.git?subdirectory=packages%2Fecholot-neowiki-client&rev=3d167d4eb3ad1f19b1fe9981826cebffa6a3e03b#3d167d4eb3ad1f19b1fe9981826cebffa6a3e03b" }
+dependencies = [
+    { name = "httpx" },
+]
+
+[[package]]
+name = "echolot-prov"
+version = "0.1.0"
+source = { git = "https://github.com/Sunmar17/ECHOLOT-Provenance-Demo.git?subdirectory=packages%2Fecholot-prov&rev=3d167d4eb3ad1f19b1fe9981826cebffa6a3e03b#3d167d4eb3ad1f19b1fe9981826cebffa6a3e03b" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+]
+
+[[package]]
 name = "echolot-runner"
 version = "0.1.0"
 source = { editable = "runner" }
 dependencies = [
+    { name = "echolot-neowiki-client" },
+    { name = "echolot-prov" },
     { name = "httpx" },
     { name = "rapidfuzz" },
 ]
@@ -674,6 +693,8 @@ flow = [
 
 [package.metadata]
 requires-dist = [
+    { name = "echolot-neowiki-client", git = "https://github.com/Sunmar17/ECHOLOT-Provenance-Demo.git?subdirectory=packages%2Fecholot-neowiki-client&rev=3d167d4eb3ad1f19b1fe9981826cebffa6a3e03b" },
+    { name = "echolot-prov", git = "https://github.com/Sunmar17/ECHOLOT-Provenance-Demo.git?subdirectory=packages%2Fecholot-prov&rev=3d167d4eb3ad1f19b1fe9981826cebffa6a3e03b" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "prefect", marker = "extra == 'flow'", specifier = ">=3" },
     { name = "rapidfuzz", specifier = ">=3" },

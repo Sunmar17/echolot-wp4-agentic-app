@@ -38,6 +38,13 @@ API_HEADERS = {CSRF_HEADER: "1"}
 
 
 @pytest.fixture(autouse=True)
+def no_wiki_from_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A developer's ECHOLOT_NEOWIKI_* must never make a test run write to a real wiki."""
+    for name in ("URL", "USER", "PASSWORD", "BASE_IRI"):
+        monkeypatch.delenv(f"ECHOLOT_NEOWIKI_{name}", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def cheap_password_hashing(monkeypatch: pytest.MonkeyPatch) -> None:
     """scrypt at its production cost takes about 0.1 s per hash; tests need no such strength."""
     monkeypatch.setattr(auth, "_SCRYPT_N", 2**10)
@@ -66,6 +73,7 @@ def settings(tmp_path: Path) -> Settings:
         model_id="test",
         enable_test_model=True,
         public_url="http://testserver",
+        local_runner_env_file=tmp_path / "runner.env",  # never the developer's own
     )
 
 
@@ -319,6 +327,7 @@ async def live(tmp_path: Path, fake_service: str) -> AsyncIterator[Live]:
         services_dir=docs,
         public_url=f"http://127.0.0.1:{port}",
         local_services_file=services,
+        local_runner_env_file=tmp_path / "runner.env",  # never the developer's own
         run_poll_interval_s=0.1,
         log_level="WARNING",
         **prefect_settings(),

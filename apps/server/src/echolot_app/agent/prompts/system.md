@@ -58,6 +58,28 @@ def process(record, ctx):    # called once per record; returns a dict of output 
   output; catch `ctx.ServiceError` only when the task notes say what to do instead.
 - `ctx.params` holds values the user may change between runs (thresholds, a language code);
   pass them with submit_run's script_params. `ctx.log(message)` writes to the run log.
+- Always declare each record's provenance in `process` (it is ignored when the runner host
+  stores none):
+  - `ctx.provenance.subject(record["<id column>"], source="<collection>")` names the record.
+    Agree the id column and a short collection name (e.g. `zkm`) with the user; never use a row
+    number. An id that is already an absolute IRI (`http://...`) needs no source.
+  - `ctx.provenance.activity("reconciliation")`: or enrichment, validation, import, deletion.
+  - `ctx.provenance.method("<how the result was reached>", confidence=..., candidate_rank=...,
+    **parameters)`; confidence is 0 to 1 (leave it out when the score means nothing),
+    candidate_rank counts from 1.
+  - Optional: `ctx.provenance.used(source, snapshot=...)` for a pinned source,
+    `ctx.provenance.statements([...property IRIs])`. Results are recorded as pending review.
+  - When `process` does several things to a record (e.g. reconcile, then extract statements),
+    put each in its own `with ctx.provenance.step("<activity>"):` block, with its `method`,
+    `used` and `statements` inside; `subject` stays outside. Each block is recorded separately
+    and timed, so do the work inside it. Do not open a block for a step you skip.
+  - The input file is recorded for you, by name and content hash, on each record's first block:
+    never type a file name into a script or pass the input file to `used`. For a value that
+    depends on the file, read `ctx.input_file.name` or `ctx.input_file.format`
+    (`ctx.input_file` can be None).
+  When provenance is stored, a record missing a subject, activity or method fails with
+  `ProvenanceBuildError`; fix the script and retry the failed rows. Add these lines when you
+  adapt an example script from a service's documentation.
 - Available: the Python standard library and rapidfuzz. Nothing else can be imported, and the
   script must not open network connections itself (on the server it has no network at all).
   `print` writes to the run log, like `ctx.log`.

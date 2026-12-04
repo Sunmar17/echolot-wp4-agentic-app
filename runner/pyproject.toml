@@ -6,6 +6,9 @@ requires-python = ">=3.12"
 license = "MIT"
 # Kept small: this package is installed on the runner host, next to the services.
 dependencies = [
+    # provenance (PLAN 7.1): used by the harness only, never by a script's worker
+    "echolot-neowiki-client",
+    "echolot-prov",
     "httpx>=0.27",
     "rapidfuzz>=3",
 ]
@@ -17,3 +20,8 @@ flow = ["prefect>=3"]
 [build-system]
 requires = ["uv_build>=0.7.0,<1.0"]
 build-backend = "uv_build"
+
+[tool.uv.sources]
+# Fetched with git and pinned to a commit: bump `rev` by hand when the library moves.
+echolot-neowiki-client = { git = "https://github.com/Sunmar17/ECHOLOT-Provenance-Demo.git", subdirectory = "packages/echolot-neowiki-client", rev = "3d167d4eb3ad1f19b1fe9981826cebffa6a3e03b" }
+echolot-prov = { git = "https://github.com/Sunmar17/ECHOLOT-Provenance-Demo.git", subdirectory = "packages/echolot-prov", rev = "3d167d4eb3ad1f19b1fe9981826cebffa6a3e03b" }

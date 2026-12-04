@@ -18,6 +18,7 @@ app (ECHO_EXECUTOR=prefect) ──REST──▶ Prefect server :4200 ◀──po
 ## What it needs
 
 - Python 3.12 and [uv](https://docs.astral.sh/uv/).
+- Git: the install fetches the two provenance libraries from GitHub.
 - A Prefect 3 server it can reach. Use the same `prefect` version on the runner as on the
   server.
 - Network access to the services (ECHOLOT binds to 127.0.0.1:5000, so the runner runs on the
@@ -68,6 +69,8 @@ retries = 3
 | `RUNNER_MAX_RUNS` | Runs executed at the same time (default 4) |
 | `PREFECT_RUNNER_POLL_FREQUENCY` | Seconds between polls for new runs (Prefect's default is 10; 2 makes samples start quickly) |
 | `ECHOLOT_API_KEY`, … | The keys named by `key_env` |
+| `ECHOLOT_NEOWIKI_URL` | Optional: a NeoWiki's script path, e.g. `https://wiki.example.org/w`. With it and the next two, each ok record's provenance is appended to a page there (PLAN 7.1 `ctx.provenance`); the run log counts what was written |
+| `ECHOLOT_NEOWIKI_USER`, `ECHOLOT_NEOWIKI_PASSWORD` | The wiki account that writes those pages; a bot password works |
 
 ## Start
 
@@ -161,7 +164,8 @@ PREFECT_HOME=./data/prefect uvx --from 'prefect==3.8.8' --with 'fastapi<0.150' \
 - With Docker, scripts run in the sandbox container: no network, no secrets, a uid per run; the
   runner makes their service calls with the keys. Natively, without the sandbox, a script runs
   in a child process with an empty environment but the runner user's rights: its network, its
-  files and the environment of the runner's own process, including the service keys. There,
+  files and the environment of the runner's own process, including the service keys and the
+  wiki's password. There,
   run the runner as a dedicated user with nothing else to read, for trusted users only. Every
   run the agent submits needs the user's approval.
 - A run's token travels in the flow run's parameters and is visible to anyone who can open the

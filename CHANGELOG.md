@@ -10,6 +10,12 @@ The history starts on 2026-12-03 with a fresh first commit (DECISIONS 2026-12-03
 exactly the files of the earlier repository's `main` at `d149363`, which is kept private as an
 archive. The hashes in the sections below the first commit are commits of that repository.
 
+## Branch `feat/provenance-neowiki` (2026-12-04, through a pull request)
+
+| Commit | Date | What it adds | Where |
+|---|---|---|---|
+| (this commit) | 2026-12-04 | **Runs write provenance to NeoWiki:** a script declares each record's provenance with `ctx.provenance`; with a wiki named on the runner host, the runner builds the envelopes with `echolot_prov` and appends them to the record's page. The runner records the input file (`ctx.input_file`); the agent's single requests record nothing; the Python images install git for the two libraries; a demo script (DECISIONS 2026-12-04) | `runner/`, `apps/server/src/echolot_app/` (`runs/`, `agent/prompts/system.md`), `deploy/`, `demo/`, `docs/`, tests |
+
 ## Branch `docs/fresh-start` (2026-12-03, through a pull request)
 
 | Commit | Date | What it adds | Where |

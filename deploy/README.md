@@ -163,6 +163,10 @@ joins the network by its full name instead (`networks: {runs: {external: true, n
 echolot-workbench_runs}}`). A service on this host outside Docker is out of the runner's
 reach in this set-up.
 
+A NeoWiki the runner writes provenance to (`ECHOLOT_NEOWIKI_URL` in `config/runner.env`,
+[docs/runner-host.md](../docs/runner-host.md)) is reached the same way: with this network it
+joins `runs` like a service.
+
 Docker's internal networks stop traffic to other networks but not to the host's own addresses,
 so a script could still reach what this host serves on all its addresses (ssh, a web server).
 The network's bridge has a fixed name, `echolot-runs` (`RUNS_BRIDGE` in `.env`), for the host's

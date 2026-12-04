@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from echolot_runner.context import InputFile
+
 
 class ParamsError(ValueError):
     pass
@@ -25,6 +27,9 @@ class RunnerParams:
     concurrency: int = 4
     # the run owner's service keys, fetched once with the token (7.3); none when absent
     keys_url: str | None = None
+    input_file: InputFile | None = None
+    # false for the agent's single requests (7.3), which act on no record
+    provenance: bool = True
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> RunnerParams:
@@ -40,4 +45,6 @@ class RunnerParams:
             values["limit"] = max(0, int(values["limit"]))
         values["services"] = [str(s) for s in values.get("services") or []]
         values["script_params"] = dict(values.get("script_params") or {})
+        values["input_file"] = InputFile.from_dict(values.get("input_file"))
+        values["provenance"] = values.get("provenance") is not False
         return cls(**values)

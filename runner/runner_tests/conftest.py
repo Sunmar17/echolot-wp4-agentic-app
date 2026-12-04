@@ -105,3 +105,10 @@ class InFlight:
 @pytest.fixture
 def people() -> list[dict[str, Any]]:
     return [{"name": f"Person {i}"} for i in range(1000)]
+
+
+@pytest.fixture(autouse=True)
+def _no_wiki_from_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A developer's ECHOLOT_NEOWIKI_* must never make a test write to a real wiki."""
+    for name in ("URL", "USER", "PASSWORD", "BASE_IRI"):
+        monkeypatch.delenv(f"ECHOLOT_NEOWIKI_{name}", raising=False)

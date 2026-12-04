@@ -64,7 +64,9 @@ class RunRequest:
     parent_run_id: uuid.UUID | None = None
 
 
-def runner_params(settings: Settings, run: Run, script: Script, token: str) -> dict[str, Any]:
+def runner_params(
+    settings: Settings, run: Run, script: Script, input_file: File, token: str
+) -> dict[str, Any]:
     """docs/PLAN.md 7.2."""
     base = f"{settings.public_url.rstrip('/')}/runner/runs/{run.id}"
     return {
@@ -73,6 +75,11 @@ def runner_params(settings: Settings, run: Run, script: Script, token: str) -> d
         "script_sha256": script.sha256,
         "script_params": run.script_params,
         "services": list(script.services),
+        "input_file": {
+            "name": input_file.name,
+            "sha256": input_file.sha256,
+            "format": input_file.meta.get("format"),
+        },
         "input_url": f"{base}/input",
         "keys_url": f"{base}/keys",
         "progress_url": f"{base}/progress",
@@ -120,7 +127,8 @@ async def create_run(
     await db.commit()  # the runner may ask for its input before submit returns
     try:
         run.external_id = await executor.submit(
-            str(run.id), runner_params(settings, run, request.script, token)
+            str(run.id),
+            runner_params(settings, run, request.script, request.input_file, token),
         )
     except Exception as exc:
         log.warning("run.submit_failed", run=str(run.id), error=str(exc))

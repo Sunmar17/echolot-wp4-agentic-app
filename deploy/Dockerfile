@@ -36,6 +36,10 @@ ENV PYTHONUNBUFFERED=1 \
     UV_PROJECT_ENVIRONMENT=/opt/venv
 COPY --from=uv /uv /bin/uv
 RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin echolot
+# git: the runner's provenance libraries are Git dependencies (runner/pyproject.toml)
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git \
+ && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY pyproject.toml uv.lock .python-version ./
 COPY apps/server/pyproject.toml apps/server/

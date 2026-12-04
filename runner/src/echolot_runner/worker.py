@@ -9,15 +9,19 @@ network; elsewhere the harness starts it as a child process with an empty enviro
 
 Messages, one JSON object per line on the socket N (protocol.py):
 
-    harness -> worker   {"t": "start", "script", "params", "services", "concurrency"}
+    harness -> worker   {"t": "start", "script", "params", "services", "concurrency",
+                         "input_file", "provenance"}
                         {"t": "record", "row", "record"} ... then {"t": "end"}
                         {"t": "reply", "id", "ok": true, "body"}
                         {"t": "reply", "id", "ok": false, "status", "message"}
     worker -> harness   {"t": "ready"} after setup, or {"t": "failed", "message"}
                         {"t": "call", "id", "service", "method", "path", "params", "json"}
                         {"t": "log", "level", "message"}
-                        {"t": "result", "line"} per record, then {"t": "done"}
+                        {"t": "result", "line", "provenance"?} per record, then {"t": "done"}
     supervisor -> harness, after the worker ended: {"t": "exit", "code"}
+
+A result carries "provenance", what the script declared about an ok record through
+ctx.provenance (declarations.py), when the start asked for it.
 
 The worker ends when the harness closes the connection. A script's print() goes to the run log.
 """
@@ -42,9 +46,10 @@ import traceback
 import types
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import UTC, datetime
 from typing import Any
 
-from echolot_runner.context import Context, ServiceError
+from echolot_runner.context import Context, InputFile, ServiceError
 from echolot_runner.protocol import MAX_WORKER_MESSAGE_BYTES, Channel, encode
 
 MAX_ERROR_CHARS = 2000
@@ -189,11 +194,17 @@ def _load(script: str, ctx: Context, link: _Link) -> Process:
     return process
 
 
-def _call(process: Process, ctx: Context, row: int, record: dict[str, Any]) -> dict[str, Any]:
-    """One record: its result line."""
+def _call(
+    process: Process, ctx: Context, row: int, record: dict[str, Any], declaring: bool
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """One record: its result line, and what the script declared about it when ``declaring``."""
     started = time.monotonic()
+    declarations = None
+    declared = ctx.provenance.begin()
     try:
+        started_at = datetime.now(UTC)
         output = process(record, ctx)
+        ended_at = datetime.now(UTC)
         if not isinstance(output, dict):
             raise TypeError(f"process returned {type(output).__name__}, not a dict")
         reserved = sorted(k for k in output if str(k).startswith("_"))
@@ -201,20 +212,31 @@ def _call(process: Process, ctx: Context, row: int, record: dict[str, Any]) -> d
             raise ValueError(f"process returned reserved keys: {', '.join(reserved)}")
         line: dict[str, Any] = {"_row": row, "_status": "ok", "_error": None}
         line.update(output)
+        if declaring:
+            declarations = declared.to_wire(started_at, ended_at)
     except BaseException as exc:  # SystemExit from a script fails its record, not the worker
         message = f"{type(exc).__name__}: {exc}"
         line = {"_row": row, "_status": "error", "_error": message[:MAX_ERROR_CHARS]}
         line["_traceback"] = traceback.format_exc()
+        declarations = None
+    finally:
+        ctx.provenance.end()
     line["_ms"] = round((time.monotonic() - started) * 1000)
-    return line
+    return line, declarations
 
 
-def _send_result(channel: Channel, row: int, line: dict[str, Any]) -> None:
+def _send_result(
+    channel: Channel, row: int, line: dict[str, Any], declarations: dict[str, Any] | None
+) -> None:
+    message: dict[str, Any] = {"t": "result", "line": line}
+    if declarations is not None:
+        message["provenance"] = declarations
     try:
-        data = encode({"t": "result", "line": line}, default=str, limit=MAX_WORKER_MESSAGE_BYTES)
+        data = encode(message, default=str, limit=MAX_WORKER_MESSAGE_BYTES)
     except (TypeError, ValueError) as exc:
         problem = "too large" if isinstance(exc, ValueError) else "not JSON"
-        failed = {"_row": row, "_status": "error", "_error": f"the result is {problem}: {exc}"}
+        what = "the result" if declarations is None else "the result with its provenance"
+        failed = {"_row": row, "_status": "error", "_error": f"{what} is {problem}: {exc}"}
         data = encode({"t": "result", "line": {**failed, "_ms": line.get("_ms")}})
     with contextlib.suppress(OSError):
         channel.send_bytes(data)
@@ -226,7 +248,12 @@ def serve(channel: Channel, workdir: str) -> None:
     if start is None or start.get("t") != "start":
         os._exit(1)
     names = [str(s) for s in start.get("services") or []]
-    ctx = Context({n: _Service(n, link) for n in names}, dict(start.get("params") or {}), link.log)
+    ctx = Context(
+        {n: _Service(n, link) for n in names},
+        dict(start.get("params") or {}),
+        link.log,
+        InputFile.from_dict(start.get("input_file")),
+    )
     sys.stdout = _ToLog(link, "info")
     sys.stderr = _ToLog(link, "warning")
     _silence_raw_output()
@@ -239,14 +266,17 @@ def serve(channel: Channel, workdir: str) -> None:
         return
     channel.send({"t": "ready"})
     concurrency = max(1, min(int(start.get("concurrency") or 4), 64))
+    declaring = bool(start.get("provenance"))
     with ThreadPoolExecutor(max_workers=concurrency, thread_name_prefix="record") as pool:
         while (item := link.records.get()) is not None:
             row, record = item
 
-            def done(future: Future[dict[str, Any]], row: int = row) -> None:
-                _send_result(channel, row, future.result())
+            def done(
+                future: Future[tuple[dict[str, Any], dict[str, Any] | None]], row: int = row
+            ) -> None:
+                _send_result(channel, row, *future.result())
 
-            pool.submit(_call, process, ctx, row, record).add_done_callback(done)
+            pool.submit(_call, process, ctx, row, record, declaring).add_done_callback(done)
     channel.send({"t": "done"})
     _wait_for_the_end()
 

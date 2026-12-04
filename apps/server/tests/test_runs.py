@@ -89,6 +89,8 @@ async def test_the_runner_endpoints_need_the_run_token(live: Live) -> None:
         await live.client.get(url, headers={"Authorization": "Bearer wrong"})
     ).status_code == 404
     params = json.loads((live.settings.data_dir / "runner" / run["id"] / "params.json").read_text())
+    named = params["input_file"]
+    assert named["name"] == "p.csv" and named["format"] == "csv" and len(named["sha256"]) == 64
     # the right token stops working once the run is finished
     finished = await live.client.get(url, headers={"Authorization": f"Bearer {params['token']}"})
     assert finished.status_code == 404

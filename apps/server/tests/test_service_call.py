@@ -42,6 +42,21 @@ async def test_an_approved_call_returns_the_reply_and_leaves_no_run(live: Live) 
     assert call.finished_at is not None
 
 
+async def test_a_call_records_no_provenance(live: Live) -> None:
+    # a wiki set up for runs is not asked about the agent's single requests, even a broken one
+    live.settings.local_runner_env_file.write_text(
+        "ECHOLOT_NEOWIKI_URL=https://wiki.example.org/w\n", encoding="utf-8"
+    )
+
+    result = await call_gated_tool(
+        live.deps(),
+        "service_call",
+        {"service": "upper", "path": "/", "body": {"name": "ana"}, "purpose": "try one name"},
+    )
+
+    assert result is not None and result["summary"] == "upper POST / answered"
+
+
 async def test_a_get_with_query_values(live: Live) -> None:
     result = await call_gated_tool(
         live.deps(),
